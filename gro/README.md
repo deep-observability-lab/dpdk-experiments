@@ -74,10 +74,11 @@ sudo ip netns exec ns2 ethtool -K veth-ns2 tx off rx off
 **Meson Configuration of Build Environment**
 ```shell
 meson setup build \
--Dexamples=all \
--Dlibdir=lib \
--Denable_trace_fp=true \
--Dc_args="-finstrument-functions"
+  -Dexamples=all \
+  -Dlibdir=lib \
+  -Denable_trace_fp=true \
+  -Dbuildtype=plain \
+  -Dc_args="-finstrument-functions"
 ```
 
 **Ninja for Build and Install**
@@ -95,9 +96,15 @@ mount -t hugetlbfs none /dev/hugepages
 ```
 
 
-**Run dpdk-testpmd**
+**Run dpdk-testpmd for lttng trace**
 ```shell
-sudo dpdk-testpmd -l 0-3 -n4 --vdev 'eth_af_packet0,iface=veth-host1' --vdev 'eth_af_packet1,iface=veth-host2' --trace=lib.gro.* --trace-mode=overwrite --trace-bufsz=20M -- -i --forward-mode=io
+sudo LD_PRELOAD=/usr/lib/x86_64-linux-gnu/liblttng-ust-cyg-profile.so.1 dpdk-testpmd -l 0-3 -n4 --vdev 'eth_af_packet0,iface=veth-host1' --vdev 'eth_af_packet1,iface=veth-host2' -- -i
+```
+
+
+**Run dpdk-testpmd for dpdk tracepoints**
+```shell
+sudo dpdk-testpmd -l 0-3 -n4 --vdev 'eth_af_packet0,iface=veth-host1' --vdev 'eth_af_packet1,iface=veth-host2' --trace=lib.gro_csum.* --trace-mode=discard --trace-bufsz=20M -- -i
 ```
 
 **Interactive configure dpdk-testpmd**
@@ -105,12 +112,13 @@ sudo dpdk-testpmd -l 0-3 -n4 --vdev 'eth_af_packet0,iface=veth-host1' --vdev 'et
 set fwd csum
 csum mac-swap off 0
 csum mac-swap off 1
+csum parse-tunnel on 0
+csum parse-tunnel on 1
 stop
 port stop 0
 port stop 1
 set port 0 gro on
-set port 1 gro on
-set gro flush 1
+set gro flush 2
 port start 0
 port start 1
 start
@@ -126,6 +134,32 @@ sudo ip netns exec ns2 iperf3 -s -B 10.1.1.3
 On namespace ns1 run the client side
 ```shell
 sudo ip netns exec ns1 iperf3 -c 10.1.1.3 -t 0
+```
+
+GTP Replay
+```shell
+sudo ip netns exec ns1 tcpreplay -i veth-ns1 -l 1000 --topspeed ./Downloads/gtp_gro_test.pcap
+```
+
+**Set Up an LTTng Trace Session**
+```shell
+touch script.sh
+chmod +x script.sh
+nano script.sh
+```
+
+Paste the following commands into the file:
+```shell
+#!/bin/bash
+lttng create libpcap
+lttng enable-channel --userspace --num-subbuf=4 --subbuf-size=40M channel0
+#lttng enable-channel --userspace channel0
+lttng enable-event --channel channel0 --userspace --all
+lttng add-context --channel channel0 --userspace --type=vpid --type=vtid --type=procname
+lttng start
+sleep 2
+lttng stop
+lttng destroy
 ```
 
 # Performance Tuning
